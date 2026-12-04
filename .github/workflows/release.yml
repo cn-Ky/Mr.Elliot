@@ -1,0 +1,145 @@
+name: Release
+
+# Kullanım:
+#   git tag v1.0.0 && git push origin v1.0.0
+# Tag push'landığında Windows / Linux / macOS (Intel + Apple Silicon) için
+# binary derlenir ve GitHub Releases altına indirilebilir dosya olarak eklenir.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (örn. v1.0.0) — tag repoda mevcut olmalı"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  BIN_NAME: mr-elliot
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Sürüm kontrolü
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - id: meta
+        name: Tag ile Cargo.toml sürümünü karşılaştır
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          CARGO_VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')
+          if [ "v${CARGO_VERSION}" != "${TAG%%-*}" ]; then
+            echo "::error::Tag (${TAG}) ile Cargo.toml sürümü (${CARGO_VERSION}) uyuşmuyor."
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Derle (${{ matrix.name }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            ext: ""
+            archive: tar.gz
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: ".exe"
+            archive: zip
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            ext: ""
+            archive: tar.gz
+          - name: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ""
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Linux bağımlılıkları
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev libgtk-3-dev
+
+      - name: Release derlemesi
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Paketle
+        shell: bash
+        run: |
+          TAG="${{ needs.verify.outputs.tag }}"
+          PKG="${BIN_NAME}-${TAG}-${{ matrix.name }}"
+          mkdir -p "dist/${PKG}"
+          cp "target/${{ matrix.target }}/release/${BIN_NAME}${{ matrix.ext }}" "dist/${PKG}/"
+          cp README.md LICENSE "dist/${PKG}/"
+          cd dist
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            7z a -tzip "${PKG}.zip" "${PKG}"
+          else
+            tar -czf "${PKG}.tar.gz" "${PKG}"
+          fi
+          rm -rf "${PKG}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release oluştur
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: SHA-256 özetleri
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Release yayınla
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          FLAGS="--generate-notes --verify-tag"
+          # v1.0.0-beta.1 gibi tag'ler pre-release olarak işaretlenir
+          case "$TAG" in *-*) FLAGS="$FLAGS --prerelease" ;; esac
+          gh release create "$TAG" artifacts/* \
+            --repo "${{ github.repository }}" \
+            --title "Mr. Elliot $TAG" \
+            $FLAGS
