@@ -1,9 +1,5 @@
 name: Release
 
-# Kullanım:
-#   git tag v1.0.0 && git push origin v1.0.0
-# Tag push'landığında Windows / Linux / macOS (Intel + Apple Silicon) için
-# binary derlenir ve GitHub Releases altına indirilebilir dosya olarak eklenir.
 
 on:
   push:
@@ -95,7 +91,50 @@ jobs:
       - name: Release derlemesi
         run: cargo build --release --locked --target ${{ matrix.target }}
 
-      - name: Paketle
+      - name: Paketle (macOS .app + .dmg)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          TAG="${{ needs.verify.outputs.tag }}"
+          VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')
+          APP="Mr. Elliot.app"
+          DMG="${BIN_NAME}-${TAG}-${{ matrix.name }}.dmg"
+
+          mkdir -p "dist/stage/${APP}/Contents/MacOS" "dist/stage/${APP}/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/${BIN_NAME}" "dist/stage/${APP}/Contents/MacOS/${BIN_NAME}"
+          chmod +x "dist/stage/${APP}/Contents/MacOS/${BIN_NAME}"
+
+          cat > "dist/stage/${APP}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Mr. Elliot</string>
+            <key>CFBundleDisplayName</key><string>Mr. Elliot</string>
+            <key>CFBundleIdentifier</key><string>com.mrelliot.app</string>
+            <key>CFBundleExecutable</key><string>${BIN_NAME}</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSPrincipalClass</key><string>NSApplication</string>
+          </dict>
+          </plist>
+          EOF
+
+          # Ad-hoc imza (Apple Developer hesabı gerektirmez)
+          codesign --force --deep --sign - "dist/stage/${APP}"
+
+          # Applications kısayolu: kullanıcı .app'i sürükleyip bırakabilsin
+          ln -s /Applications dist/stage/Applications
+
+          hdiutil create -volname "Mr. Elliot" -srcfolder dist/stage \
+            -ov -format UDZO "dist/${DMG}"
+          rm -rf dist/stage
+
+      - name: Paketle (Linux / Windows)
+        if: runner.os != 'macOS'
         shell: bash
         run: |
           TAG="${{ needs.verify.outputs.tag }}"
