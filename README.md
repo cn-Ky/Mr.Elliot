@@ -60,4 +60,4 @@ Bu araç **yalnızca herkese açık kaynaklardan pasif toplama** yapar. Kullanı
 
 ## Lisans
 
-MIT — bkz. [LICENSE](LICENSE).
+bkz. [LICENSE](LICENSE).
