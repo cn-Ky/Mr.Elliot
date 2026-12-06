@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Semaphore;
 
-const USAGE: &str = r#"Mr. Elliot v2.0 — OSINT süiti (pasif, herkese açık kaynaklar)
+const USAGE: &str = r#"Mr. Elliot v2.1 — OSINT süiti (pasif, herkese açık kaynaklar)
 
 KULLANIM:
   mr-elliot                      GUI'yi başlat
