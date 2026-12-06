@@ -1,48 +1,46 @@
 name: Release
 
-
 on:
+  workflow_dispatch:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag (örn. v1.0.0) — tag repoda mevcut olmalı"
-        required: true
 
 permissions:
   contents: write
 
-env:
-  BIN_NAME: mr-elliot
-  CARGO_TERM_COLOR: always
-
 jobs:
-  verify:
+  version:
     name: Sürüm kontrolü
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
-      - id: meta
-        name: Tag ile Cargo.toml sürümünü karşılaştır
+      - name: Kodu çek
+        uses: actions/checkout@v5
+
+      - name: Cargo.toml sürümünü oku
+        id: ver
         shell: bash
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          CARGO_VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')
-          if [ "v${CARGO_VERSION}" != "${TAG%%-*}" ]; then
-            echo "::error::Tag (${TAG}) ile Cargo.toml sürümü (${CARGO_VERSION}) uyuşmuyor."
+          VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "::error::Cargo.toml içinde sürüm bulunamadı"
             exit 1
           fi
+          TAG="v${VERSION}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "$TAG" ]; then
+            echo "::error::Etiket (${GITHUB_REF_NAME}) Cargo.toml sürümüyle (${TAG}) uyuşmuyor"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Sürüm: ${VERSION} (${TAG})"
 
   build:
     name: Derle (${{ matrix.name }})
-    needs: verify
+    needs: version
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -51,33 +49,30 @@ jobs:
           - name: linux-x86_64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            ext: ""
-            archive: tar.gz
+            bin: mr-elliot
           - name: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            ext: ".exe"
-            archive: zip
+            bin: mr-elliot.exe
           - name: macos-arm64
             os: macos-latest
             target: aarch64-apple-darwin
-            ext: ""
-            archive: tar.gz
+            bin: mr-elliot
           - name: macos-x86_64
             os: macos-latest
             target: x86_64-apple-darwin
-            ext: ""
-            archive: tar.gz
+            bin: mr-elliot
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.verify.outputs.tag }}
+      - name: Kodu çek
+        uses: actions/checkout@v5
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust kur
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Önbellek
+        uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
 
@@ -85,72 +80,30 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libxkbcommon-dev libgtk-3-dev
+          sudo apt-get install -y libgtk-3-dev libxcb1-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev pkg-config
 
-      - name: Release derlemesi
-        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Derle
+        run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Paketle (macOS .app + .dmg)
-        if: runner.os == 'macOS'
+      - name: Paketle
         shell: bash
         run: |
-          TAG="${{ needs.verify.outputs.tag }}"
-          VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')
-          APP="Mr. Elliot.app"
-          DMG="${BIN_NAME}-${TAG}-${{ matrix.name }}.dmg"
-
-          mkdir -p "dist/stage/${APP}/Contents/MacOS" "dist/stage/${APP}/Contents/Resources"
-          cp "target/${{ matrix.target }}/release/${BIN_NAME}" "dist/stage/${APP}/Contents/MacOS/${BIN_NAME}"
-          chmod +x "dist/stage/${APP}/Contents/MacOS/${BIN_NAME}"
-
-          cat > "dist/stage/${APP}/Contents/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key><string>Mr. Elliot</string>
-            <key>CFBundleDisplayName</key><string>Mr. Elliot</string>
-            <key>CFBundleIdentifier</key><string>com.mrelliot.app</string>
-            <key>CFBundleExecutable</key><string>${BIN_NAME}</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleVersion</key><string>${VERSION}</string>
-            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-            <key>LSMinimumSystemVersion</key><string>11.0</string>
-            <key>NSHighResolutionCapable</key><true/>
-            <key>NSPrincipalClass</key><string>NSApplication</string>
-          </dict>
-          </plist>
-          EOF
-
-          # Ad-hoc imza (Apple Developer hesabı gerektirmez)
-          codesign --force --deep --sign - "dist/stage/${APP}"
-
-          # Applications kısayolu: kullanıcı .app'i sürükleyip bırakabilsin
-          ln -s /Applications dist/stage/Applications
-
-          hdiutil create -volname "Mr. Elliot" -srcfolder dist/stage \
-            -ov -format UDZO "dist/${DMG}"
-          rm -rf dist/stage
-
-      - name: Paketle (Linux / Windows)
-        if: runner.os != 'macOS'
-        shell: bash
-        run: |
-          TAG="${{ needs.verify.outputs.tag }}"
-          PKG="${BIN_NAME}-${TAG}-${{ matrix.name }}"
-          mkdir -p "dist/${PKG}"
-          cp "target/${{ matrix.target }}/release/${BIN_NAME}${{ matrix.ext }}" "dist/${PKG}/"
-          cp README.md LICENSE "dist/${PKG}/"
+          NAME="mr-elliot-${{ needs.version.outputs.tag }}-${{ matrix.name }}"
+          mkdir -p dist/"$NAME"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" dist/"$NAME"/
+          cp README.md LICENSE dist/"$NAME"/
           cd dist
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            7z a -tzip "${PKG}.zip" "${PKG}"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "$NAME.zip" "$NAME" > /dev/null
           else
-            tar -czf "${PKG}.tar.gz" "${PKG}"
+            tar -czf "$NAME.tar.gz" "$NAME"
           fi
-          rm -rf "${PKG}"
+          rm -rf "$NAME"
+          ls -la
 
-      - uses: actions/upload-artifact@v4
+      - name: Artifact yükle
+        uses: actions/upload-artifact@v5
         with:
           name: ${{ matrix.name }}
           path: dist/*
@@ -158,27 +111,20 @@ jobs:
 
   release:
     name: GitHub Release oluştur
-    needs: [verify, build]
+    needs: [version, build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Artifact'ları indir
+        uses: actions/download-artifact@v5
         with:
-          path: artifacts
+          path: dist
           merge-multiple: true
 
-      - name: SHA-256 özetleri
-        working-directory: artifacts
-        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-
       - name: Release yayınla
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.verify.outputs.tag }}
-        run: |
-          FLAGS="--generate-notes --verify-tag"
-          # v1.0.0-beta.1 gibi tag'ler pre-release olarak işaretlenir
-          case "$TAG" in *-*) FLAGS="$FLAGS --prerelease" ;; esac
-          gh release create "$TAG" artifacts/* \
-            --repo "${{ github.repository }}" \
-            --title "Mr. Elliot $TAG" \
-            $FLAGS
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Mr. Elliot ${{ needs.version.outputs.tag }}
+          generate_release_notes: true
+          files: dist/*
