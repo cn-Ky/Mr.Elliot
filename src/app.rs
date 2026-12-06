@@ -1,10 +1,15 @@
 //! Mr. Elliot GUI — koyu "fsociety" teması, streaming sonuçlar.
 //! Tüm durum RAM'de; program kapanınca her şey kaybolur.
+//! Sonuçlar yalnızca kullanıcı açıkça dışa aktarırsa diske yazılır.
 
 use crate::modules::{tasks_for, HttpCfg, Keys, Tab, TaskCtx};
 use crate::types::{Finding, Status};
 use eframe::egui;
-use tokio::sync::mpsc;
+use std::sync::Arc;
+use tokio::sync::{mpsc, Semaphore};
+
+/// Aynı anda açık HTTP görevi üst sınırı — hedef siteleri boğmamak için.
+const MAX_CONCURRENCY: usize = 10;
 
 pub struct App {
     tab: Tab,
@@ -21,6 +26,8 @@ pub struct App {
     findings: Vec<Finding>,
     filter_text: String,
     only_hits: bool,
+    hits_top: bool,
+    status_msg: String,
     rx: Option<mpsc::UnboundedReceiver<Finding>>,
     rt: tokio::runtime::Runtime,
 }
@@ -51,6 +58,8 @@ impl App {
             findings: Vec::new(),
             filter_text: String::new(),
             only_hits: false,
+            hits_top: true,
+            status_msg: "Hazır.".to_string(),
             rx: None,
             rt: tokio::runtime::Runtime::new().expect("tokio runtime"),
         }
@@ -83,12 +92,16 @@ impl App {
         self.done = 0;
         self.findings.clear();
         self.running = true;
+        self.status_msg = format!("{} görev başlatıldı (eşzamanlılık: {MAX_CONCURRENCY})", tasks.len());
 
         let (tx, rx) = mpsc::unbounded_channel();
         self.rx = Some(rx);
+        let sem = Arc::new(Semaphore::new(MAX_CONCURRENCY));
         for t in tasks {
             let tx = tx.clone();
+            let sem = sem.clone();
             self.rt.spawn(async move {
+                let _permit = sem.acquire().await;
                 let f = t.await;
                 let _ = tx.send(f);
             });
@@ -110,6 +123,63 @@ impl App {
         if self.running && self.total > 0 && self.done >= self.total {
             self.running = false;
             self.rx = None;
+            let hits = self.findings.iter().filter(|f| f.status == Status::Found).count();
+            self.status_msg = format!("Tamamlandı — {hits} eşleşme bulundu.");
+        }
+    }
+
+    fn export_csv(&mut self) {
+        if self.findings.is_empty() {
+            self.status_msg = "Dışa aktarılacak sonuç yok.".into();
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("mr-elliot-sonuclar.csv")
+            .add_filter("CSV", &["csv"])
+            .save_file()
+        else {
+            return;
+        };
+        let mut csv = String::from("modul,durum,hedef,detay,url\n");
+        for f in &self.findings {
+            let esc = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+            csv.push_str(&format!(
+                "{},{},{},{},{}\n",
+                esc(&f.module),
+                f.status.label(),
+                esc(&f.target),
+                esc(&f.detail),
+                esc(&f.url)
+            ));
+        }
+        match std::fs::write(&path, csv) {
+            Ok(_) => {
+                self.status_msg = format!("CSV yazıldı: {}", path.display());
+            }
+            Err(e) => self.status_msg = format!("CSV yazılamadı: {e}"),
+        }
+    }
+
+    fn export_json(&mut self) {
+        if self.findings.is_empty() {
+            self.status_msg = "Dışa aktarılacak sonuç yok.".into();
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("mr-elliot-sonuclar.json")
+            .add_filter("JSON", &["json"])
+            .save_file()
+        else {
+            return;
+        };
+        match serde_json::to_string_pretty(&self.findings)
+            .map_err(|e| e.to_string())
+            .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
+        {
+            Ok(_) => {
+                self.status_msg = format!("JSON yazıldı: {}", path.display());
+            }
+            Err(e) => self.status_msg = format!("JSON yazılamadı: {e}"),
         }
     }
 }
@@ -127,6 +197,7 @@ impl eframe::App for App {
                         .color(ACCENT)
                         .strong(),
                 );
+                ui.weak("v2.0");
                 ui.separator();
                 for t in Tab::ALL {
                     ui.selectable_value(&mut self.tab, t, t.label());
@@ -167,24 +238,48 @@ impl eframe::App for App {
             ui.heading("Filtre");
             ui.text_edit_singleline(&mut self.filter_text);
             ui.checkbox(&mut self.only_hits, "Yalnızca FOUND");
+            ui.checkbox(&mut self.hits_top, "FOUND üstte sırala");
         });
 
         // Alt panel: durum çubuğu
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            if self.running && self.total > 0 {
+                ui.add(
+                    egui::ProgressBar::new(self.done as f32 / self.total as f32)
+                        .show_percentage()
+                        .text(format!("{} / {}", self.done, self.total)),
+                );
+            }
             ui.horizontal(|ui| {
                 let hits = self
                     .findings
                     .iter()
                     .filter(|f| f.status == Status::Found)
                     .count();
+                let miss = self
+                    .findings
+                    .iter()
+                    .filter(|f| f.status == Status::NotFound)
+                    .count();
+                let err = self
+                    .findings
+                    .iter()
+                    .filter(|f| matches!(f.status, Status::Error | Status::Info))
+                    .count();
                 if self.running {
                     ui.spinner();
                 }
                 ui.label(format!(
-                    "{} / {} görev tamamlandı · {} eşleşme",
-                    self.done, self.total, hits
+                    "✓{hits}  ✗{miss}  ?{err} — {}",
+                    self.status_msg
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("JSON").clicked() {
+                        self.export_json();
+                    }
+                    if ui.button("CSV").clicked() {
+                        self.export_csv();
+                    }
                     if ui.button("Sonuçları kopyala").clicked() {
                         let mut txt = String::from("modul\tstatus\tdetail\turl\n");
                         for f in &self.findings {
@@ -203,6 +298,7 @@ impl eframe::App for App {
                         self.findings.clear();
                         self.done = 0;
                         self.total = 0;
+                        self.status_msg = "Hazır.".into();
                     }
                 });
             });
@@ -234,6 +330,20 @@ impl eframe::App for App {
 
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let needle = self.filter_text.to_lowercase();
+
+                // Görüntü sırası: FOUND üstte isteniyorsa bulunandan başla
+                let order: Vec<&Finding> = {
+                    let all = self.findings.iter().collect::<Vec<_>>();
+                    if self.hits_top {
+                        let (a, b): (Vec<&Finding>, Vec<&Finding>) = all
+                            .into_iter()
+                            .partition(|f| f.status == Status::Found);
+                        a.into_iter().chain(b).collect()
+                    } else {
+                        all
+                    }
+                };
+
                 egui::Grid::new("results")
                     .striped(true)
                     .min_col_width(90.0)
@@ -244,7 +354,7 @@ impl eframe::App for App {
                         ui.strong("Link");
                         ui.end_row();
 
-                        for f in &self.findings {
+                        for f in order {
                             if self.only_hits && f.status != Status::Found {
                                 continue;
                             }

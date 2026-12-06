@@ -1,7 +1,7 @@
-//! Paylaşılan HTTP katmanı: UA rotasyonu, Tor/proxy, nazik gecikme, probe.
+//! Paylaşılan HTTP katmanı: UA rotasyonu, Tor/proxy, nazik gecikme,
+//! gövde sınırlı indirme, tek yeniden deneme.
 //! İstek/yanıt gövdeleri hiçbir yere yazılmaz.
 
-use crate::types::Status;
 use rand::seq::SliceRandom;
 use rand::Rng;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, USER_AGENT};
@@ -14,6 +14,9 @@ const USER_AGENTS: &[&str] = &[
     "Mozilla/5.0 (X11; Linux x86_64; rv:126.0) Gecko/20100101 Firefox/126.0",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:126.0) Gecko/20100101 Firefox/126.0",
 ];
+
+/// Gövdeden en fazla bu kadar bayt okunur (başlık/işaretçi analizi yeterli).
+pub const BODY_CAP: usize = 200_000;
 
 #[derive(Debug, Clone)]
 pub struct HttpCfg {
@@ -90,19 +93,81 @@ pub async fn polite_delay() {
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 
-pub async fn probe(client: &Client, url: &str, ok_codes: &'static [u16]) -> (Status, String) {
-    match client.get(url).send().await {
-        Ok(r) => {
-            let code = r.status().as_u16();
-            if ok_codes.contains(&code) {
-                (Status::Found, format!("HTTP {code}"))
-            } else if code == 404 {
-                (Status::NotFound, "HTTP 404".to_string())
-            } else {
-                (Status::Info, format!("HTTP {code} (bot koruması olabilir)"))
+/// GET + gövdenin ilk `cap` baytı. Geçici hatalarda bir kez yeniden dener.
+pub async fn get_capped(
+    client: &Client,
+    url: &str,
+    cap: usize,
+) -> Result<(u16, String, reqwest::header::HeaderMap), String> {
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        }
+        match client.get(url).send().await {
+            Ok(r) => {
+                let code = r.status().as_u16();
+                let headers = r.headers().clone();
+                let mut body = String::new();
+                let mut chunk_stream = r;
+                while body.len() < cap {
+                    match chunk_stream.chunk().await {
+                        Ok(Some(chunk)) => {
+                            body.push_str(&String::from_utf8_lossy(&chunk));
+                        }
+                        Ok(None) => break,
+                        Err(e) => {
+                            if body.is_empty() {
+                                last_err = e.to_string();
+                                break;
+                            }
+                            break; // kısmi gövde yeterli
+                        }
+                    }
+                }
+                if code >= 500 || (body.is_empty() && !last_err.is_empty()) {
+                    last_err = format!("HTTP {code}");
+                    continue;
+                }
+                return Ok((code, body, headers));
+            }
+            Err(e) => {
+                last_err = short_err(&e);
+                if e.is_timeout() || e.is_connect() {
+                    continue;
+                }
+                return Err(last_err);
             }
         }
-        Err(e) => (Status::Error, short_err(&e)),
+    }
+    Err(last_err)
+}
+
+/// Yanıt başlıklarından ilk değer.
+pub fn header<'a>(h: &'a reqwest::header::HeaderMap, name: &str) -> Option<&'a str> {
+    h.get(name).and_then(|v| v.to_str().ok())
+}
+
+/// <title> içerğini çıkarır + sık HTML varlıklarını çözer.
+pub fn extract_title(body: &str) -> Option<String> {
+    let lower = body.to_ascii_lowercase();
+    let start = lower.find("<title")?;
+    let gt = lower[start..].find('>')? + start + 1;
+    let end = lower[gt..].find("</title>")? + gt;
+    let raw = body.get(gt..end)?;
+    let decoded = raw
+        .replace("&#064;", "@")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'");
+    let trimmed: String = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
     }
 }
 

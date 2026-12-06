@@ -1,8 +1,8 @@
 [package]
 name = "mr-elliot"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
-description = "Mr. Elliot — RAM-only, cross-platform GUI OSINT suite (public-source reconnaissance)"
+description = "Mr. Elliot — RAM-only, cross-platform GUI+CLI OSINT suite (public-source reconnaissance)"
 license = "MIT"
 
 [dependencies]
@@ -15,6 +15,7 @@ rand = "0.8"
 sha2 = "0.10"
 regex = "1"
 open = "5"
+rfd = "0.14"
 kamadak-exif = "0.5"
 
 [profile.release]

@@ -2,14 +2,25 @@
 
 //! Mr. Elliot — RAM-only, cross-platform GUI OSINT suite.
 //! Tüm sorgular herkese açık kaynaklara yapılır; hiçbir sonuç diske yazılmaz.
+//!
+//! CLI modu:  mr-elliot --cli <modül> <hedef>
+//! Modüller:  user | email | domain | ip | github | phone | archive
+//! Anahtarlar (yalnızca RAM'de): MRELLIOT_HIBP, MRELLIOT_SHODAN,
+//!                               MRELLIOT_NUMVERIFY, MRELLIOT_GITHUB
 
 mod app;
+mod cli;
 mod modules;
 mod types;
 
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 2 && args[1] == "--cli" {
+        return cli::run(&args[2..]);
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 780.0])

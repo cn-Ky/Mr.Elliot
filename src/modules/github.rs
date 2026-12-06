@@ -118,7 +118,89 @@ pub fn tasks(user: &str, ctx: &TaskCtx) -> Vec<FindingTask> {
         }));
     }
 
-    // 4) Repo özeti (yıldız sıralı ilk 10)
+    // 4) Public SSH anahtarları
+    {
+        let client = client.clone();
+        let token = token.clone();
+        let user = user.clone();
+        out.push(task(async move {
+            let module = "GitHub SSH Anahtarları";
+            let url = format!("https://api.github.com/users/{user}/keys");
+            match authed(client.get(&url), &token).send().await {
+                Ok(r) if r.status().as_u16() == 200 => {
+                    let keys: Value = r.json().await.unwrap_or_default();
+                    let items: Vec<String> = keys
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|k| {
+                                    let key = k["key"].as_str()?;
+                                    let kind = if key.starts_with("ssh-ed25519") {
+                                        "ed25519"
+                                    } else if key.starts_with("ssh-rsa") {
+                                        "RSA"
+                                    } else if key.starts_with("ecdsa") {
+                                        "ECDSA"
+                                    } else {
+                                        "?"
+                                    };
+                                    // Anahtarın son 16 karakteri parmak izi ipucu verir
+                                    let tail: String = key.chars().rev().take(16).collect::<Vec<_>>().into_iter().rev().collect();
+                                    Some(format!("[{kind} …{tail}]"))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if items.is_empty() {
+                        Finding::new(module, Category::Github, &user, &url, Status::NotFound,
+                            "public SSH anahtarı yok")
+                    } else {
+                        Finding::new(module, Category::Github, &user, &url, Status::Found,
+                            format!("{} anahtar: {}", items.len(), items.join(", ")))
+                    }
+                }
+                Ok(r) => Finding::new(module, Category::Github, &user, &url, Status::Error,
+                    format!("HTTP {}", r.status().as_u16())),
+                Err(e) => Finding::new(module, Category::Github, &user, &url, Status::Error, short_err(&e)),
+            }
+        }));
+    }
+
+    // 5) Organizasyonlar
+    {
+        let client = client.clone();
+        let token = token.clone();
+        let user = user.clone();
+        out.push(task(async move {
+            let module = "GitHub Organizasyonları";
+            let url = format!("https://api.github.com/users/{user}/orgs?per_page=50");
+            match authed(client.get(&url), &token).send().await {
+                Ok(r) if r.status().as_u16() == 200 => {
+                    let orgs: Value = r.json().await.unwrap_or_default();
+                    let logins: Vec<String> = orgs
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|o| o["login"].as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if logins.is_empty() {
+                        Finding::new(module, Category::Github, &user, &url, Status::NotFound,
+                            "organizasyon üyeliği yok")
+                    } else {
+                        Finding::new(module, Category::Github, &user, &url, Status::Found,
+                            format!("{} org: {}", logins.len(), logins.join(", ")))
+                    }
+                }
+                Ok(r) => Finding::new(module, Category::Github, &user, &url, Status::Error,
+                    format!("HTTP {}", r.status().as_u16())),
+                Err(e) => Finding::new(module, Category::Github, &user, &url, Status::Error, short_err(&e)),
+            }
+        }));
+    }
+
+    // 6) Repo özeti (yıldız sıralı ilk 10)
     {
         let client = client.clone();
         let token = token.clone();
