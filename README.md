@@ -60,17 +60,6 @@ Anahtarlar ortam değişkenlerinden alınır: `MRELLIOT_HIBP`, `MRELLIOT_SHODAN`
 
 CI etiket push'larında üç platform için binary üretir (`.github/workflows/release.yml`).
 
-## Opsiyonel API anahtarları
-
-Anahtarlar **yalnızca RAM'de** tutulur; Ayarlar panelinden girilir (CLI'da ortam değişkeniyle). Hiçbiri zorunlu değildir.
-
-| Servis | Amaç | Ücretsiz kota |
-|---|---|---|
-| [HIBP](https://haveibeenpwned.com/API/Key) | Breach sorgusu | Ücretli |
-| [Shodan](https://account.shodan.io/) | Port/banner istihbaratı | Ücretsiz katman var |
-| [Numverify](https://numverify.com/) | Operatör/numara tipi | Ücretsiz katman var |
-| GitHub token | API hız limiti 60/s → 500/s | Ücretsiz |
-
 ## Yasal / etik çerçeve
 
 Bu araç **yalnızca herkese açık kaynaklardan pasif toplama** yapar. Kullanım öncesi hedeflerinizi sorgulama yetkiniz olduğunu doğrulayın. Araç; parola denemesi, hesap sızmalarına erişim, veri brokeri kazıması gibi eylemler için tasarlanmamıştır.
