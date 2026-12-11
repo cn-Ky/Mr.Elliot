@@ -51,15 +51,6 @@ Modüller: `user`, `email`, `domain`, `ip`, `github`, `phone`, `archive`.
 Anahtarlar ortam değişkenlerinden alınır: `MRELLIOT_HIBP`, `MRELLIOT_SHODAN`, `MRELLIOT_NUMVERIFY`, `MRELLIOT_GITHUB`, `MRELLIOT_PROXY`.
 > Not: Windows'ta release derlemesi konsolu gizler; CLI çıktısı için debug derleme kullanın veya Linux/macOS'ta çalıştırın.
 
-### Platform notları
-
-- **Linux:** GTK dev paketleri gerekir:
-  `sudo apt install libgtk-3-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev`
-- **Windows:** Ekstra bir şey gerekmez; `target/release/mr-elliot.exe` üretilir.
-- **macOS:** `cargo build --release`; universal binary için her iki hedefi derleyip `lipo -create` ile birleştirin.
-
-CI etiket push'larında üç platform için binary üretir (`.github/workflows/release.yml`).
-
 ## Yasal / etik çerçeve
 
 Bu araç **yalnızca herkese açık kaynaklardan pasif toplama** yapar. Kullanım öncesi hedeflerinizi sorgulama yetkiniz olduğunu doğrulayın. Araç; parola denemesi, hesap sızmalarına erişim, veri brokeri kazıması gibi eylemler için tasarlanmamıştır.
