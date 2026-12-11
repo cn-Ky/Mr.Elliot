@@ -51,16 +51,6 @@ Modüller: `user`, `email`, `domain`, `ip`, `github`, `phone`, `archive`.
 Anahtarlar ortam değişkenlerinden alınır: `MRELLIOT_HIBP`, `MRELLIOT_SHODAN`, `MRELLIOT_NUMVERIFY`, `MRELLIOT_GITHUB`, `MRELLIOT_PROXY`.
 > Not: Windows'ta release derlemesi konsolu gizler; CLI çıktısı için debug derleme kullanın veya Linux/macOS'ta çalıştırın.
 
-## Derleme
-
-Ön koşul: [Rust](https://rustup.rs) 1.75+
-
-```bash
-git clone https://github.com/cn-Ky/Mr.Elliot
-cd Mr.Elliot
-cargo run --release
-```
-
 ### Platform notları
 
 - **Linux:** GTK dev paketleri gerekir:
