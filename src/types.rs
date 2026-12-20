@@ -24,6 +24,7 @@ pub enum Category {
     Phone,
     Image,
     Archive,
+    Crypto,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

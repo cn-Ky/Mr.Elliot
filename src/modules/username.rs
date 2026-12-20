@@ -197,5 +197,7 @@ pub fn tasks(username: &str, ctx: &TaskCtx) -> Vec<FindingTask> {
             f
         }));
     }
+    // Derin profil verisi (herkese açık JSON API'leri)
+    out.extend(crate::modules::profiles::tasks(&user, ctx));
     out
 }

@@ -7,13 +7,18 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Semaphore;
 
-const USAGE: &str = r#"Mr. Elliot v2.1 — OSINT süiti (pasif, herkese açık kaynaklar)
+pub const USAGE: &str = r#"Mr. Elliot — OSINT süiti (pasif, herkese açık kaynaklar)
 
 KULLANIM:
-  mr-elliot                      GUI'yi başlat
-  mr-elliot --cli <modül> <hedef>   CLI modunda çalıştır
+  mr-elliot                              GUI'yi başlat
+  mr-elliot --cli [--json] <modül> <hedef>   CLI modunda çalıştır
+  mr-elliot --update                     Yeni sürüm varsa indir, doğrula, kur
+  mr-elliot --version                    Sürümü göster
+  mr-elliot --install-desktop            (Linux) uygulama menüsüne ekle
+  mr-elliot --uninstall-desktop          (Linux) uygulama menüsünden kaldır
 
 MODÜLLER:
+  auto     herhangi bir girdi (türü otomatik tanınır)
   user     kullanıcı adı          ör. torvalds
   email    e-posta adresi         ör. ornek@alanadi.com
   domain   alan adı               ör. example.com
@@ -21,13 +26,20 @@ MODÜLLER:
   github   GitHub kullanıcı adı   ör. torvalds
   phone    telefon (+E.164)       ör. +905551234567
   archive  alan adı veya URL      ör. example.com
+  crypto   Bitcoin/Ethereum adresi
+  image    yerel görsel dosyası   ör. /yol/foto.jpg
+
+SEÇENEKLER:
+  --json   her bulguyu satır başına bir JSON nesnesi olarak yazdır (NOT FOUND hariç)
 
 OPSİYONEL ANAHTARLAR (yalnızca RAM'de, ortam değişkeni):
-  MRELLIOT_HIBP, MRELLIOT_SHODAN, MRELLIOT_NUMVERIFY, MRELLIOT_GITHUB
+  MRELLIOT_HIBP, MRELLIOT_SHODAN, MRELLIOT_NUMVERIFY, MRELLIOT_GITHUB, MRELLIOT_PROXY
+  MRELLIOT_NO_UPDATE=1 → arayüzde otomatik güncelleme denetimini kapatır
 
 ÖRNEKLER:
+  mr-elliot --cli auto torvalds
   mr-elliot --cli domain example.com
-  mr-elliot --cli user torvalds
+  mr-elliot --cli --json ip 1.1.1.1
   MRELLIOT_GITHUB=ghp_xxx mr-elliot --cli github torvalds
 "#;
 
@@ -40,6 +52,9 @@ fn parse_tab(key: &str) -> Option<Tab> {
         "github" => Some(Tab::Github),
         "phone" | "telefon" => Some(Tab::Phone),
         "archive" | "arsiv" => Some(Tab::Archive),
+        "crypto" | "kripto" | "btc" | "eth" => Some(Tab::Crypto),
+        "image" | "gorsel" => Some(Tab::Image),
+        "auto" | "akilli" => Some(Tab::Auto),
         _ => None,
     }
 }
@@ -49,12 +64,18 @@ fn env_key(name: &str) -> String {
 }
 
 pub fn run(args: &[String]) -> eframe::Result<()> {
-    if args.len() != 2 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+    let json_out = args.iter().any(|a| a == "--json");
+    let args: Vec<String> = args.iter().filter(|a| *a != "--json").cloned().collect();
+    if args.iter().any(|a| matches!(a.as_str(), "help" | "-h" | "--help")) {
         print!("{USAGE}");
-        std::process::exit(if args.len() != 2 { 2 } else { 0 });
+        std::process::exit(0);
+    }
+    if args.len() != 2 {
+        print!("{USAGE}");
+        std::process::exit(2);
     }
     let Some(tab) = parse_tab(&args[0]) else {
-        eprintln!("HATA: bilinmeyen modül «{}» — geçerli: user email domain ip github phone archive", args[0]);
+        eprintln!("HATA: bilinmeyen modül «{}» — geçerli: auto user email domain ip github phone archive crypto image", args[0]);
         std::process::exit(2);
     };
     let target = args[1].trim().to_string();
@@ -106,6 +127,12 @@ pub fn run(args: &[String]) -> eframe::Result<()> {
         let mut other = 0usize;
         while let Some(f) = rx.recv().await {
             match f.status {
+                Status::Found | Status::Info | Status::Error if json_out => {
+                    if f.status == Status::Found { found += 1 } else { other += 1 }
+                    if let Ok(line) = serde_json::to_string(&f) {
+                        println!("{line}");
+                    }
+                }
                 Status::Found => {
                     found += 1;
                     println!("[FOUND]     {} :: {}", f.module, f.detail.replace('\n', " "));
@@ -130,5 +157,38 @@ pub fn run(args: &[String]) -> eframe::Result<()> {
         );
     });
 
+    Ok(())
+}
+
+/// `--update`: yeni sürümü denetle, varsa indir/doğrula/kur.
+pub fn run_update() -> eframe::Result<()> {
+    use crate::update;
+    let cfg = HttpCfg {
+        tor: false,
+        proxy: std::env::var("MRELLIOT_PROXY").unwrap_or_default().trim().to_string(),
+        timeout_secs: 20,
+    };
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+    rt.block_on(async {
+        println!("Mevcut sürüm: {} — {} denetleniyor…", update::CURRENT, update::REPO);
+        match update::check(&cfg).await {
+            Ok(None) => println!("Zaten güncel."),
+            Ok(Some(rel)) => {
+                println!("Yeni sürüm: {} ({})", rel.version, rel.page_url);
+                let progress = update::Progress::default();
+                match update::install(&rel, &cfg, &progress).await {
+                    Ok(()) => println!("Güncellendi → {}. Programı yeniden başlatın.", rel.version),
+                    Err(e) => {
+                        eprintln!("HATA: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("HATA: {e}");
+                std::process::exit(1);
+            }
+        }
+    });
     Ok(())
 }

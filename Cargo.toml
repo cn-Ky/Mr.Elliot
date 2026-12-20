@@ -1,6 +1,6 @@
 [package]
 name = "mr-elliot"
-version = "2.1.0"
+version = "3.0.0"
 edition = "2021"
 description = "Mr. Elliot — RAM-only, cross-platform GUI+CLI OSINT suite (public-source reconnaissance)"
 license = "MIT"
@@ -17,8 +17,35 @@ regex = "1"
 open = "5"
 rfd = "0.14"
 kamadak-exif = "0.5"
+image = { version = "0.24", default-features = false, features = ["png"] }
+self-replace = "1"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = 3
 lto = true
 strip = true
+codegen-units = 1
+
+# Linux .deb paketi (cargo deb): uygulama menüsü girişi + ikonlar
+[package.metadata.deb]
+name = "mr-elliot"
+maintainer = "cn-Ky"
+section = "utils"
+priority = "optional"
+depends = "$auto, libgtk-3-0"
+extended-description = "Mr. Elliot — RAM-only, cross-platform GUI+CLI OSINT suite (public-source reconnaissance)."
+assets = [
+    ["target/release/mr-elliot", "usr/bin/", "755"],
+    ["packaging/linux/mr-elliot.desktop", "usr/share/applications/", "644"],
+    ["assets/icons/icon-16.png", "usr/share/icons/hicolor/16x16/apps/mr-elliot.png", "644"],
+    ["assets/icons/icon-32.png", "usr/share/icons/hicolor/32x32/apps/mr-elliot.png", "644"],
+    ["assets/icons/icon-48.png", "usr/share/icons/hicolor/48x48/apps/mr-elliot.png", "644"],
+    ["assets/icons/icon-64.png", "usr/share/icons/hicolor/64x64/apps/mr-elliot.png", "644"],
+    ["assets/icons/icon-128.png", "usr/share/icons/hicolor/128x128/apps/mr-elliot.png", "644"],
+    ["assets/icons/icon-256.png", "usr/share/icons/hicolor/256x256/apps/mr-elliot.png", "644"],
+    ["assets/icons/icon-512.png", "usr/share/icons/hicolor/512x512/apps/mr-elliot.png", "644"],
+    ["README.md", "usr/share/doc/mr-elliot/README", "644"],
+]

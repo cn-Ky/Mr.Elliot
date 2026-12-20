@@ -311,5 +311,8 @@ pub fn tasks(ip: &str, ctx: &TaskCtx) -> Vec<FindingTask> {
         }));
     }
 
+    // Shodan InternetDB (anahtarsız): portlar, CVE, host adları
+    out.push(crate::modules::internetdb::task_for(&ip, &client));
+
     out
 }

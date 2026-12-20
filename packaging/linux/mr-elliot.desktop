@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Mr. Elliot
+GenericName=OSINT Suite
+Comment=Mr. Elliot — açık kaynak istihbarat (OSINT) süiti
+Comment[en]=Mr. Elliot — open-source intelligence (OSINT) suite
+Exec=mr-elliot
+Icon=mr-elliot
+Terminal=false
+Categories=Network;Security;Utility;
+Keywords=osint;recon;security;intelligence;whois;dns;
+StartupNotify=true
+StartupWMClass=mr-elliot
